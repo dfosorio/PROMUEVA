@@ -1,0 +1,129 @@
+--- ----------------------------------
+--- Prelude of the model
+--- ----------------------------------
+fmod EDGE is
+	pr NAT .
+	pr FLOAT .
+	sort edge .
+	sort Edge .
+
+	--- Edges are represented as [a<->b,f] where
+	--- a<->b represents the edge between agent a and b
+	--- f represents the weight of the edge
+	--- edges are commutative (a<->b) = (b<->a)
+	op _<->_ : Nat Nat -> edge [ctor comm] .
+	op [_,_] : edge Float -> Edge [ctor] .
+
+endfm
+
+fmod AGENT is
+	--- list of states [s1, s2, ... sK] of the agent
+	pr LIST{Float} * (sort List{Float} to States, sort NeList{Float} to NeStates) .
+	pr NAT .
+	sort Agent .
+
+	--- Agents are represented as ag(id, L)
+	--- id is the identifier of the agent
+	--- L is the list of states
+	op ag : Nat States -> Agent [ctor] .
+
+endfm
+
+
+--- Definition of view, to be able to construct sets of edges
+view Edge from TRIV to EDGE is
+  sort Elt to Edge .
+endv
+
+--- Definition of view, to be able to construct sets of agents
+view Agent from TRIV to AGENT is
+  sort Elt to Agent .
+endv
+
+
+fmod GRAPH is
+	--- set of agents
+	pr SET{Agent} * (sort Set{Agent} to AgentSet, sort NeSet{Float} to NeAgentSet) .
+	--- set of edges
+	pr SET{Edge} * (sort Set{Edge} to EdgeSet, sort NeSet{Edge} to NeEdgeSet) .
+	pr CONVERSION .
+	sort Graph .
+
+	op G({_},{_}) : AgentSet EdgeSet -> Graph [ctor] .  
+
+	--- Equations
+	vars id id1 id2 n : Nat .
+	vars sjk sik w : Float .
+	vars Gr : Graph .
+	vars AgSet : AgentSet .
+	vars EdSet : EdgeSet .
+	vars Ag : Agent .
+	vars St St1 St2 : States .
+
+	--- Get the id of an agent
+	op getID : Agent -> Nat .
+	eq getID(ag(id, St)) = id .
+
+	--- verify if agent is in an edge
+	op inEdge : Agent Edge -> Bool .
+	eq inEdge(ag(id, St),[id1 <-> id2, w]) = id == id1 or id == id2 .
+
+	--- get partner id in an edge (assumes that input agent is in the edge)
+	op getPartner : Agent Edge -> Nat .
+	eq getPartner(ag(id, St),[id1 <-> id2, w]) = if id == id1
+																							 then id2
+																							 else id1
+																							 fi .
+
+	--- get the nth element of a list of States (first position is 0)
+	op nthElem : States Nat -> Float .
+	eq nthElem((sjk St), 0) = sjk .
+	eq nthElem((sjk St), s(n)) = nthElem(St, n) .
+
+	--- Find agent in graph, given the id (The Agent MUST BE in the set, else it wont reduce)
+	op findAgent : Nat AgentSet -> Agent .
+	eq findAgent(id, (Ag, AgSet)) = if id == getID(Ag) 
+									 then Ag
+									 else findAgent(id, AgSet)
+									 fi .
+
+	--- Calculate the sum of the distances of each one of the states of two agents i and j
+	--- SUM(|s_jk - s_ik|)
+	op compStDisSum : States States -> Float .
+	eq compStDisSum((sjk St1) , (sik St2)) = abs(sjk + (- sik)) + compStDisSum(St1, St2) .
+	eq compStDisSum(nil, nil) = 0.0 .
+
+	--- Compute the weight of an edge ag(id1,St1) <-> ag(id2,St2) in the interval [-1,+1]
+	op compWeight1 : Agent Agent -> Float .
+	eq compWeight1(ag(id1, St1), ag(id2, St2)) = 1.0 + (- (compStDisSum(St1, St2) / float(size(St1)) )).
+
+	--- Compute the weight of an edge ag(id1,St1) <-> ag(id2,St2) in the interval [0,+1]
+	op compWeight2 : Agent Agent -> Float .
+	eq compWeight2(ag(id1, St1), ag(id2, St2)) = 1.0 + (- (compStDisSum(St1, St2) / (float(size(St1)) * 2.0) )).
+
+	--- Update the weights of a given agent (if flag true, then use compWeight1 else compWeight2)
+	--- ------------------------------------------------------------------------------------------
+	op updateWeights : Agent EdgeSet AgentSet Bool -> EdgeSet .
+	--- with flag = true
+	eq updateWeights(Ag, ([id1 <-> id2, w], EdSet), AgSet, true) = if inEdge(Ag,[id1 <-> id2, w])
+																					 											 then [id1 <-> id2, compWeight1(Ag, findAgent(getPartner(Ag,[id1 <-> id2, w]), AgSet))], updateWeights(Ag, EdSet, AgSet, true)
+																					 											 else [id1 <-> id2, w], updateWeights(Ag, EdSet, AgSet, true)
+																					 											 fi .
+	eq updateWeights(Ag, (empty).EdgeSet, AgSet, true) = (empty).EdgeSet .
+
+	--- with flag = false
+	eq updateWeights(Ag, ([id1 <-> id2, w], EdSet), AgSet, false) = if inEdge(Ag,[id1 <-> id2, w])
+																					 											 then [id1 <-> id2, compWeight2(Ag, findAgent(getPartner(Ag,[id1 <-> id2, w]), AgSet))], updateWeights(Ag, EdSet, AgSet, false)
+																					 											 else [id1 <-> id2, w], updateWeights(Ag, EdSet, AgSet, false)
+																					 											 fi .
+	eq updateWeights(Ag, (empty).EdgeSet, AgSet, false) = (empty).EdgeSet .
+	--- ------------------------------------------------------------------------------------------
+
+	--- Utilizar conjunto de vecinos y aristas vecinos
+
+
+endfm 
+
+--- TEST
+--- G({ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1))}, {[1 <-> 2, 0.0], [1 <-> 3, 0.0], [1 <-> 4, 0.0], [2 <-> 3, 0.0], [2 <-> 4, 0.0], [3 <-> 4, 0.0]})
+--- red updateWeights(ag(4,(0.8 -0.1)), ([1 <-> 2, 0.0], [1 <-> 3, 0.0], [1 <-> 4, 0.0], [2 <-> 3, 0.0], [2 <-> 4, 0.0], [3 <-> 4, 0.0]), (ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1))), true ) .
