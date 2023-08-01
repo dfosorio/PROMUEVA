@@ -58,6 +58,8 @@ fmod GRAPH is
 	vars AgSet : AgentSet .
 	vars EdSet : EdgeSet .
 	vars Ag : Agent .
+	vars edg : Edge .
+	vars edg' : edge .
 	vars St St1 St2 : States .
 
 	--- Get the id of an agent
@@ -87,6 +89,30 @@ fmod GRAPH is
 									 else findAgent(id, AgSet)
 									 fi .
 
+	--- Find the weight of an edge given the two id's
+	--- Assumes that the edge is in the set!
+	op findEdgeWeight : Nat Nat EdgeSet -> Float .
+	eq findEdgeWeight(id1, id2, ([edg', w], EdSet)) = if edg' == (id1 <-> id2)
+																										then w 
+																										else findEdgeWeight(id1, id2, EdSet)
+																										fi .
+
+	--- get the set of edges that are attached to an Agent
+	op getEdgeSet : Agent EdgeSet -> EdgeSet .
+	eq getEdgeSet(Ag, (edg, EdSet)) = if inEdge(Ag, edg)
+																			then edg, getEdgeSet(Ag, EdSet)
+																			else getEdgeSet(Ag, EdSet)
+																			fi .
+	eq getEdgeSet(Ag, (empty).EdgeSet) = (empty).EdgeSet .
+ 
+	--- get the neighbours of an Agent, given the set of edges attached to the agent 
+	op getNeighbours : Agent EdgeSet AgentSet -> AgentSet .
+	eq getNeighbours(Ag, (edg, EdSet), AgSet) = if inEdge(Ag, edg)
+																								 then findAgent(getPartner(Ag, edg), AgSet), getNeighbours(Ag, EdSet, AgSet)
+																								 else getNeighbours(Ag, EdSet, AgSet)
+																								 fi .
+  eq getNeighbours(Ag, (empty).EdgeSet, AgSet) = (empty).AgentSet .
+
 	--- Calculate the sum of the distances of each one of the states of two agents i and j
 	--- SUM(|s_jk - s_ik|)
 	op compStDisSum : States States -> Float .
@@ -102,6 +128,11 @@ fmod GRAPH is
 	eq compWeight2(ag(id1, St1), ag(id2, St2)) = 1.0 + (- (compStDisSum(St1, St2) / (float(size(St1)) * 2.0) )).
 
 	--- Update the weights of a given agent (if flag true, then use compWeight1 else compWeight2)
+	--- current complexity N*M where N = # agents, M = # edges (keep in mind if not efficient)
+	--- simple optimization:
+	--- 1) get the edges of the given agent
+	--- 2) get the agents associated to the agent
+	--- 3) perform same algorithm over the reduce search space
 	--- ------------------------------------------------------------------------------------------
 	op updateWeights : Agent EdgeSet AgentSet Bool -> EdgeSet .
 	--- with flag = true
@@ -119,11 +150,59 @@ fmod GRAPH is
 	eq updateWeights(Ag, (empty).EdgeSet, AgSet, false) = (empty).EdgeSet .
 	--- ------------------------------------------------------------------------------------------
 
-	--- Utilizar conjunto de vecinos y aristas vecinos
+	--- compute the sum of the nth delta value: SUM(w_ijt * (s_jkt - s_ikt))
+	--- n must be a value between 0 and max number of states
+	--- the agent set is the set of neighbours
+	--- the edge set is the set of edges that contain the id of the input agent
+	op compDeltaSum : Agent AgentSet EdgeSet Nat -> Float .
+
+	eq compDeltaSum(ag(id1, St1), (ag(id2, St2) ,AgSet), EdSet, n) = (findEdgeWeight(id1, id2, EdSet) * (nthElem(St2, n) + (- nthElem(St1, n)) )) 
+																																	 + compDeltaSum(ag(id1, St1), AgSet, EdSet, n) .
+  eq compDeltaSum(ag(id1, St1), (empty).AgentSet, EdSet, n) = 0.0 .
+
+  --- compute the nth delta value: (1/2N) * SUM(w_ijt * (s_jkt - s_ikt))
+  --- n must be a value between 0 and max number of states
+	--- the agent set is the set of neighbours
+	--- the edge set is the set of edges that contain the id of the input agent
+	op compDeltaValue : Agent AgentSet EdgeSet Nat -> Float .
+	eq compDeltaValue(Ag, AgSet, EdSet, n) = compDeltaSum(Ag, AgSet, EdSet, n) / (2.0 * float(| AgSet |)) .
+
+	--- update the states of a given agent
+	op updateStates : Agent AgentSet EdgeSet -> Agent .
+	op updateStates2 : Agent AgentSet EdgeSet Nat -> States . 
+
+	--- first it recieves the complete agentset and edge set then it reduces using getNeighbours and getEdgeSet
+	--- Also gets the maximum number of states or the max position in the states list
+	eq updateStates(ag(id1, St1), AgSet, EdSet) = ag(id1, updateStates2(ag(id1, St1), 
+																																			getNeighbours(ag(id1, St1), EdSet, AgSet),
+																																			getEdgeSet(ag(id1, St1), EdSet),
+																																			size(St1) - 1
+																																			)) . 
+
+
+
+
+--- TEST
+op exAg : -> Agent .
+op exAgSet : -> AgentSet .
+op exEdSet : -> EdgeSet .
+eq exAg = ag(1,(0.5 -0.7)) .
+eq exAgSet = ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1)) .
+eq exEdSet = [1 <-> 2, 1.0], [1 <-> 3, 2.0], [1 <-> 4, 3.0], [2 <-> 3, 4.0], [2 <-> 4, 5.0], [3 <-> 4, 6.0] .
 
 
 endfm 
 
+
 --- TEST
 --- G({ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1))}, {[1 <-> 2, 0.0], [1 <-> 3, 0.0], [1 <-> 4, 0.0], [2 <-> 3, 0.0], [2 <-> 4, 0.0], [3 <-> 4, 0.0]})
 --- red updateWeights(ag(4,(0.8 -0.1)), ([1 <-> 2, 0.0], [1 <-> 3, 0.0], [1 <-> 4, 0.0], [2 <-> 3, 0.0], [2 <-> 4, 0.0], [3 <-> 4, 0.0]), (ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1))), true ) .
+--- red getEdgeSet(ag(3,(0.5 -0.7)), ([1 <-> 2, 0.0], [1 <-> 3, 0.0], [1 <-> 4, 0.0], [2 <-> 3, 0.0], [2 <-> 4, 0.0], [3 <-> 4, 0.0])) .
+--- red getPartner(ag(1,(0.5 -0.7)), [1 <-> 3, 0.0]) .
+--- red getNeighbours(ag(3,(0.5 -0.7)),([1 <-> 2, 0.0],  [1 <-> 4, 0.0], [2 <-> 3, 0.0], [2 <-> 4, 0.0], [3 <-> 4, 0.0]),  (ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1)))) .
+--- red findEdgeWeight(4,1, ([1 <-> 2, 3.0], [1 <-> 3, 5.0], [1 <-> 4, 5.0], [2 <-> 3, 9.0], [2 <-> 4, 2.0], [3 <-> 4, 1.0])) .
+--- red compDeltaSum(exAg, getNeighbours(exAg, exEdSet, exAgSet), getEdgeSet(exAg, exEdSet), 1) .
+--- red compDeltaSum(exAg, getNeighbours(exAg, exEdSet, exAgSet), getEdgeSet(exAg, exEdSet), 0) .
+--- red compDeltaValue(exAg, getNeighbours(exAg, exEdSet, exAgSet), getEdgeSet(exAg, exEdSet), 1) .
+--- red compDeltaValue(exAg, getNeighbours(exAg, exEdSet, exAgSet), getEdgeSet(exAg, exEdSet), 0) .
+
