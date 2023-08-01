@@ -1,0 +1,18 @@
+load model .
+
+
+--- Definition of the inital state of the experiments
+mod SIMULATIONS is
+	pr MODEL .
+
+	op graphExperiment1 : -> Graph .
+	op experiment1 : -> State .
+	
+	--- eq graphExperiment1 = G({},{}) .
+
+
+
+
+
+
+endm
