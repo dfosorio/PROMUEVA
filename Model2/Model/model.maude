@@ -1,23 +1,22 @@
 load prelude .
 
-
-
---- This definition corresponds to model where weight interval is in [-1,+1]
 mod MODEL is
 	pr PRELUDE .
-	--- - Definition of the system states
+	--- Definition of the system states:
+    --- - Boolean value to indicate the interval of the weights true = [-1,+1], false = [0,1]
 	--- - Graph of the system
 	--- - Number of remaining iterations
 	--- - Number of remaining time steps
 	--- - Agent selected for updating
 	sort State .
-	op <_,_> : Graph Nat -> State [ctor] .
-	op <_,_,_> : Graph Nat Nat -> State [ctor] .
-	op <_,_,_,_> : Graph Nat Nat Agent -> State [ctor] .
+	op <_,_,_> : Bool Graph Nat -> State [ctor] .
+	op <_,_,_,_> : Bool Graph Nat Nat -> State [ctor] .
+	op <_,_,_,_,_> : Bool Graph Nat Nat Agent -> State [ctor] .
 
 
   --- Variables
   vars n m : Nat .
+  vars b : Bool .
   vars Ag : Agent .
   vars AgSet : AgentSet .
   vars EdSet : EdgeSet .
@@ -25,19 +24,22 @@ mod MODEL is
   --- System steps------------------------------------------------------
 
   --- for each iteration, do | AgSet | time steps. Decrease the number of remaining iterations
-  rl < G({AgSet}, {EdSet}), s(n) > => < G({AgSet}, {EdSet}), n, | AgSet |  > .
+  rl < b, G({AgSet}, {EdSet}), s(n) > => < b, G({AgSet}, {EdSet}), n, | AgSet |  > .
 
   --- randomly select an agent for updating. Decrese the number of remaining time steps (probabilistic rule)
-  rl < G({AgSet}, {EdSet}), n, s(m) > => < G({AgSet}, {EdSet}), n, m, randomPick(AgSet) > .
+  rl < b, G({AgSet}, {EdSet}), n, s(m) > => < b, G({AgSet}, {EdSet}), n, m, randomPick(AgSet) > .
 
   --- update the weights of the agent (in interval [-1, +1]).
-  rl < G({AgSet}, {EdSet}), n, m, Ag > => < G({AgSet}, {updateWeights(Ag, EdSet, AgSet, true)}), n, m > .
+  rl < true, G({AgSet}, {EdSet}), n, m, Ag > => < true, G({AgSet}, {updateWeights(Ag, EdSet, AgSet, true)}), n, m > .
+
+  --- update the weights of the agent (in interval [0, +1]).
+  rl < false, G({AgSet}, {EdSet}), n, m, Ag > => < false, G({AgSet}, {updateWeights(Ag, EdSet, AgSet, false)}), n, m > .
 
   --- update the states of the agent.
-  rl < G({AgSet}, {EdSet}), n, m, Ag > => < G({replaceAgent(updateStates(Ag, AgSet, EdSet), AgSet)}, {EdSet}), n, m > .
+  rl < b, G({AgSet}, {EdSet}), n, m, Ag > => < b, G({replaceAgent(updateStates(Ag, AgSet, EdSet), AgSet)}, {EdSet}), n, m > .
 
   --- if the number of remaining time steps is 0, continue with next iteration
-  rl < G({AgSet}, {EdSet}), n, 0 > => < G({AgSet}, {EdSet}), n > .
+  rl < b, G({AgSet}, {EdSet}), n, 0 > => < b, G({AgSet}, {EdSet}), n > .
   --- -------------------------------------------------------------------
 
 endm
