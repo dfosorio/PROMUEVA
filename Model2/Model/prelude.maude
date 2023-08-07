@@ -56,9 +56,9 @@ mod GRAPH is
 
 	--- Equations
 	vars id id1 id2 n : Nat .
-	vars sjk sik w : Float .
+	vars sjk sik w dt : Float .
 	vars Gr : Graph .
-	vars AgSet : AgentSet .
+	vars AgSet AgSet' AgSet'' : AgentSet .
 	vars EdSet : EdgeSet .
 	vars Ag Ag' : Agent .
 	vars edg : Edge .
@@ -207,6 +207,42 @@ mod GRAPH is
 	eq randomPick(AgSet) = selectElement(AgSet, genRandom(0,| AgSet | - 1)) .
 
 
+	--- Equations for the polarization measure-----------------------------------------------------------
+	--- The following equations, take advantage of the fact that dij = dji for all ij.
+	--- therefore dij + dji = 2dij = 2dji and (dij -dt)^2 + (dji -dt)^2 = 2(dij -dt)^2 = 2(dji -dt)^2
+
+	--- remove the first element of an AgentSet
+	op removeHead : AgentSet -> AgentSet .
+	eq removeHead((Ag,AgSet)) = AgSet .
+	eq removeHead((empty).AgentSet) = (empty).AgentSet . 
+
+	--- calculate the average opinion distance of a AgentSet
+	op averageOpinionDistance : AgentSet -> Float .
+	op averageOpinionDistance2 : AgentSet AgentSet -> Float .
+
+	--- number of pairs ij where i =/= j is C_2(N) * 2 where N is size of agentSet
+	--- Therefore C_2(N) = (N!)/(2!*(N-2)!) * 2 = (N*(N-1))
+	eq averageOpinionDistance(AgSet) =  averageOpinionDistance2(AgSet, removeHead(AgSet)) / float(| AgSet | * (| AgSet | - 1)) .
+	
+	eq averageOpinionDistance2((ag(id1, St1),AgSet), (ag(id2, St2),AgSet')) = 2.0 * (compStDisSum(St1,St2) / float(size(St1))) + 
+	                                                                          averageOpinionDistance2((ag(id1, St1),AgSet), AgSet') . 
+	eq averageOpinionDistance2((Ag,AgSet), (empty).AgentSet) = averageOpinionDistance2(AgSet, removeHead(AgSet)) .
+	eq averageOpinionDistance2((empty).AgentSet, AgSet) = 0.0 .
+
+
+	--- calculate the polarization measure
+	op Polarization : Graph -> Float .
+	op polarization : AgentSet -> Float .
+	op polarization2 : AgentSet AgentSet Float -> Float .
+
+	eq Polarization(G({AgSet}, {EdSet})) = polarization(AgSet) .
+
+	eq polarization(AgSet) = polarization2(AgSet, removeHead(AgSet), averageOpinionDistance(AgSet)) / float(| AgSet | * (| AgSet | - 1)) .
+	eq polarization2((ag(id1, St1),AgSet), (ag(id2, St2),AgSet'), dt) = 2.0 * (((compStDisSum(St1,St2) / float(size(St1))) + (- dt)) ^ 2.0) +
+																																			polarization2((ag(id1, St1),AgSet), AgSet', dt) . 
+	eq polarization2((Ag,AgSet), (empty).AgentSet, dt) = polarization2(AgSet, removeHead(AgSet), dt) .
+	eq polarization2((empty).AgentSet, AgSet, dt) = 0.0 .
+  --- ------------------------------------------------------------------------------------------
 
 
 --- TESTING
@@ -239,3 +275,5 @@ endm
 --- red updateStates(exAg, exAgSet, exEdSet) .
 --- red replaceAgent(ag(4,(5.0 -10.0)), exAgSet) .
 --- rew randomPick(exAgSet) .
+--- red averageOpinionDistance(exAgSet) .
+--- red polarization(exAgSet) .
