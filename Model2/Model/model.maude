@@ -35,8 +35,9 @@ mod MODEL is
   --- update the weights of the agent (in interval [0, +1]).
   rl < false, G({AgSet}, {EdSet}), n, m, Ag > => < false, G({AgSet}, {updateWeights(Ag, EdSet, AgSet, false)}), n, m > .
 
-  --- update the states of the agent.
-  rl < b, G({AgSet}, {EdSet}), n, m, Ag > => < b, G({replaceAgent(updateStates(Ag, AgSet, EdSet), AgSet)}, {EdSet}), n, m > .
+  --- update the states of the agent using UpdateOneState
+  --- the UpdateOneState equation can be changed for UpdateStates to update all states at once
+  rl < b, G({AgSet}, {EdSet}), n, m, Ag > => < b, G({replaceAgent(updateOneState(Ag, AgSet, EdSet), AgSet)}, {EdSet}), n, m > .
 
   --- if the number of remaining time steps is 0, continue with next iteration
   rl < b, G({AgSet}, {EdSet}), n, 0 > => < b, G({AgSet}, {EdSet}), n > .

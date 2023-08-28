@@ -17,6 +17,7 @@ mod IEMODEL is
   --- - Network  of the system
   --- - Auxiliary Network to loop over agents
   --- - Natural number that simbolizes the number of remaining iterations
+  --- - S parameter
   --- - h0 parameter
   --- - hp parameter
   --- - Agent1 selected for interaction

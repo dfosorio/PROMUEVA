@@ -1,5 +1,6 @@
 load model .
 
+--- SIMULATIONS USING EQUATION: updateStates
 --- Definition of the inital state of the experiments
 mod SIMULATIONS is
 	pr MODEL .
@@ -104,7 +105,7 @@ mod SIMULATIONS is
 
 	--- Experiment 1.d -----------------------------------------------------------
 	--- GRAPH SPECIFICATION:
-	--- Topology: Disconnected caveman WITH random ties
+	--- Topology: Disconnected caveman WITH 50 random ties
 	--- Number of agents: 100
 	--- Number of caves: 20
 	--- weights: [-1,1]

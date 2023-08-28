@@ -45,7 +45,7 @@ endv
 
 mod GRAPH is
 	--- set of agents
-	pr SET{Agent} * (sort Set{Agent} to AgentSet, sort NeSet{Float} to NeAgentSet) .
+	pr SET{Agent} * (sort Set{Agent} to AgentSet, sort NeSet{Agent} to NeAgentSet) .
 	--- set of edges
 	pr SET{Edge} * (sort Set{Edge} to EdgeSet, sort NeSet{Edge} to NeEdgeSet) .
 	pr CONVERSION .
@@ -56,7 +56,7 @@ mod GRAPH is
 
 	--- Equations
 	vars id id1 id2 n : Nat .
-	vars sjk sik w dt : Float .
+	vars sjk sik w dt f : Float .
 	vars Gr : Graph .
 	vars AgSet AgSet' AgSet'' : AgentSet .
 	vars EdSet : EdgeSet .
@@ -156,7 +156,7 @@ mod GRAPH is
 	--- ------------------------------------------------------------------------------------------
 
 	--- compute the sum of the nth delta value: SUM(w_ijt * (s_jkt - s_ikt))
-	--- n must be a value between 0 and max number of states
+	--- n must be a value between 0 and max number of states - 1
 	--- the agent set is the set of neighbours
 	--- the edge set is the set of edges that contain the id of the input agent
 	op compDeltaSum : Agent AgentSet EdgeSet Nat -> Float .
@@ -166,13 +166,16 @@ mod GRAPH is
   eq compDeltaSum(ag(id1, St1), (empty).AgentSet, EdSet, n) = 0.0 .
 
   --- compute the nth delta value: (1/2N) * SUM(w_ijt * (s_jkt - s_ikt))
-  --- n must be a value between 0 and max number of states
+  --- n must be a value between 0 and max number of states - 1
 	--- the agent set is the set of neighbours
 	--- the edge set is the set of edges that contain the id of the input agent
 	op compDeltaValue : Agent AgentSet EdgeSet Nat -> Float .
 	eq compDeltaValue(Ag, AgSet, EdSet, n) = compDeltaSum(Ag, AgSet, EdSet, n) / (2.0 * float(| AgSet |)) .
 
-	--- update the states of a given agent
+	--- update all the states of a given agent
+	--- IMPORTANT NOTE: originally implemented because I thought all states were supposed to be updated
+	--- But the paper states that only one randomly chosen state is going to be updated
+	--- Nevertheless, this equation works and can be used for other variations of the original model
 	--- ------------------------------------------------------------------------------------------
 	op updateStates : Agent AgentSet EdgeSet -> Agent .
 	op updateStates2 : Agent AgentSet EdgeSet Nat -> States .
@@ -195,6 +198,35 @@ mod GRAPH is
 																							 else (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + sik)) updateStates2(Ag, AgSet, EdSet, n + 1)
 																							 fi .
   --- ------------------------------------------------------------------------------------------
+
+  --- Replace the nth element of a state list
+  op replaceState : States Nat Float -> States .
+  eq replaceState((sik St1), 0, f) = f St1 .
+  eq replaceState((sik St1), s(n), f) = sik replaceState(St1, n, f) . 
+
+  --- update a randomly picked state from the agent
+	--- ------------------------------------------------------------------------------------------
+	op updateOneState : Agent AgentSet EdgeSet -> Agent .
+	op updateOneState2 : Agent AgentSet EdgeSet Nat -> States .
+	op updateOneState3 : Agent AgentSet EdgeSet Nat Float -> Float .
+
+	--- first it recieves the complete agentset and edge set then it reduces using getNeighbours and getEdgeSet
+	--- Also randomly picks a number in range [0, size(St1) -1], to randomly update that state
+	eq updateOneState(ag(id1, St1), AgSet, EdSet) = ag(id1, updateOneState2(ag(id1, St1), 
+																																			getNeighbours(ag(id1, St1), EdSet, AgSet),
+																																			getEdgeSet(ag(id1, St1), EdSet),
+																																			genRandom(0, size(St1) - 1)) ) .
+
+	--- get the current value of the nth state
+	eq updateOneState2(ag(id1, St1), AgSet, EdSet, n) = replaceState(St1, n, updateOneState3(ag(id1, St1), AgSet, EdSet, n, nthElem(St1, n))) .
+
+
+	--- calculates the new value of the chosen state
+	eq updateOneState3(Ag, AgSet, EdSet, n, sik) = if sik > 0.0
+																							   then (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + (- sik)))
+																							   else (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + sik))
+																							   fi .
+	--- ------------------------------------------------------------------------------------------
 
   --- for random selection of agent in the agent set
   --- select the nth agent of agent set
@@ -246,12 +278,12 @@ mod GRAPH is
 
 
 --- TESTING
---- op exAg : -> Agent .
---- op exAgSet : -> AgentSet .
---- op exEdSet : -> EdgeSet .
---- eq exAg = ag(1,(0.5 -0.7)) .
---- eq exAgSet = ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1)) .
---- eq exEdSet = [1 <-> 2, 1.0], [1 <-> 3, 2.0], [1 <-> 4, 3.0], [2 <-> 3, 4.0], [2 <-> 4, 5.0], [3 <-> 4, 6.0] .
+op exAg : -> Agent .
+op exAgSet : -> AgentSet .
+op exEdSet : -> EdgeSet .
+eq exAg = ag(1,(0.9 -0.5)) .
+eq exAgSet = ag(1,(0.5 -0.7)), ag(2,(1.0 -1.0)), ag(3,(-0.5 -0.9)), ag(4,(0.8 -0.1)) .
+eq exEdSet = [1 <-> 2, 1.0], [1 <-> 3, 2.0], [1 <-> 4, 3.0], [2 <-> 3, 4.0], [2 <-> 4, 5.0], [3 <-> 4, 6.0] .
 
 
 endm 
@@ -277,3 +309,4 @@ endm
 --- rew randomPick(exAgSet) .
 --- red averageOpinionDistance(exAgSet) .
 --- red polarization(exAgSet) .
+--- rew updateOneState(exAg, exAgSet, exEdSet) .
