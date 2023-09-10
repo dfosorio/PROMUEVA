@@ -1,0 +1,481 @@
+--- ----------------------------------
+--- Prelude of the model
+--- ----------------------------------
+load sampler .
+
+fmod EDGE is
+	pr NAT .
+	pr FLOAT .
+	sort edge .
+	sort Edge .
+
+	--- Edges are represented as [a<->b,f] where
+	--- a<->b represents the edge between agent a and b
+	--- f represents the weight of the edge
+	--- edges are commutative (a<->b) = (b<->a)
+	op _<->_ : Nat Nat -> edge [ctor comm] .
+	op [_,_] : edge Float -> Edge [ctor] .
+
+endfm
+
+fmod AGENT is
+	--- list of states [s1, s2, ... sK] of the agent
+	pr LIST{Float} * (sort List{Float} to States, sort NeList{Float} to NeStates) .
+	pr NAT .
+	sort Agent .
+
+	--- Agents are represented as ag(id, L)
+	--- id is the identifier of the agent
+	--- L is the list of states
+	op ag : Nat States -> Agent [ctor] .
+
+endfm
+
+
+--- Definition of view, to be able to construct sets of edges
+view Edge from TRIV to EDGE is
+  sort Elt to Edge .
+endv
+
+--- Definition of view, to be able to construct sets of agents
+view Agent from TRIV to AGENT is
+  sort Elt to Agent .
+endv
+
+
+mod GRAPH is
+	--- set of agents
+	pr SET{Agent} * (sort Set{Agent} to AgentSet, sort NeSet{Agent} to NeAgentSet) .
+	--- set of edges
+	pr SET{Edge} * (sort Set{Edge} to EdgeSet, sort NeSet{Edge} to NeEdgeSet) .
+	pr CONVERSION .
+	pr SAMPLER .
+	sort Graph .
+
+	op G({_},{_}) : AgentSet EdgeSet -> Graph [ctor] .  
+
+	--- Equations
+	vars id id1 id2 n : Nat .
+	vars sjk sik w dt f : Float .
+	vars Gr : Graph .
+	vars AgSet AgSet' AgSet'' : AgentSet .
+	vars EdSet : EdgeSet .
+	vars Ag Ag' : Agent .
+	vars edg : Edge .
+	vars edg' : edge .
+	vars St St1 St2 : States .
+
+	--- Get the id of an agent
+	op getID : Agent -> Nat .
+	eq getID(ag(id, St)) = id .
+
+	--- verify if agent is in an edge
+	op inEdge : Agent Edge -> Bool .
+	eq inEdge(ag(id, St),[id1 <-> id2, w]) = id == id1 or id == id2 .
+
+	--- get partner id in an edge (assumes that input agent is in the edge)
+	op getPartner : Agent Edge -> Nat .
+	eq getPartner(ag(id, St),[id1 <-> id2, w]) = if id == id1
+																							 then id2
+																							 else id1
+																							 fi .
+
+	--- get the nth element of a list of States (first position is 0)
+	op nthElem : States Nat -> Float .
+	eq nthElem((sjk St), 0) = sjk .
+	eq nthElem((sjk St), s(n)) = nthElem(St, n) .
+
+	--- Find agent in graph, given the id (The Agent MUST BE in the set, else it wont reduce)
+	op findAgent : Nat AgentSet -> Agent .
+	eq findAgent(id, (Ag, AgSet)) = if id == getID(Ag) 
+									 then Ag
+									 else findAgent(id, AgSet)
+									 fi .
+
+	--- Find the weight of an edge given the two id's
+	--- Assumes that the edge is in the set!
+	op findEdgeWeight : Nat Nat EdgeSet -> Float .
+	eq findEdgeWeight(id1, id2, ([edg', w], EdSet)) = if edg' == (id1 <-> id2)
+																										then w 
+																										else findEdgeWeight(id1, id2, EdSet)
+																										fi .
+	--- verifies if the weight of an edge is negative
+	op isNegativeEdge : Edge -> Bool .
+	eq isNegativeEdge([id1 <-> id2, w]) = w < 0.0 .
+
+	--- get the set of edges that are attached to an Agent
+	op getEdgeSet : Agent EdgeSet -> EdgeSet .
+	eq getEdgeSet(Ag, (edg, EdSet)) = if inEdge(Ag, edg)
+																			then edg, getEdgeSet(Ag, EdSet)
+																			else getEdgeSet(Ag, EdSet)
+																			fi .
+	eq getEdgeSet(Ag, (empty).EdgeSet) = (empty).EdgeSet .
+ 
+	--- get the neighbours of an Agent, given the set of edges attached to the agent 
+	op getNeighbours : Agent EdgeSet AgentSet -> AgentSet .
+	eq getNeighbours(Ag, (edg, EdSet), AgSet) = if inEdge(Ag, edg)
+																								 then findAgent(getPartner(Ag, edg), AgSet), getNeighbours(Ag, EdSet, AgSet)
+																								 else getNeighbours(Ag, EdSet, AgSet)
+																								 fi .
+  eq getNeighbours(Ag, (empty).EdgeSet, AgSet) = (empty).AgentSet .
+
+  --- replace an Agent in the set of agents. it assumes the agent is in the set!
+  op replaceAgent : Agent AgentSet ->  AgentSet .
+  eq replaceAgent(Ag, (Ag', AgSet)) = if getID(Ag) == getID(Ag')
+  																		then Ag, AgSet
+  																		else Ag', replaceAgent(Ag, AgSet) 
+  																		fi .
+
+	--- Calculate the sum of the distances of each one of the states of two agents i and j
+	--- SUM(|s_jk - s_ik|)
+	op compStDisSum : States States -> Float .
+	eq compStDisSum((sjk St1) , (sik St2)) = abs(sjk + (- sik)) + compStDisSum(St1, St2) .
+	eq compStDisSum(nil, nil) = 0.0 .
+
+	--- Compute the weight of an edge ag(id1,St1) <-> ag(id2,St2) in the interval [-1,+1]
+	op compWeight1 : Agent Agent -> Float .
+	eq compWeight1(ag(id1, St1), ag(id2, St2)) = 1.0 + (- (compStDisSum(St1, St2) / float(size(St1)) )).
+
+	--- Compute the weight of an edge ag(id1,St1) <-> ag(id2,St2) in the interval [0,+1]
+	op compWeight2 : Agent Agent -> Float .
+	eq compWeight2(ag(id1, St1), ag(id2, St2)) = 1.0 + (- (compStDisSum(St1, St2) / (float(size(St1)) * 2.0) )).
+
+	--- Update the weights of a given agent (if flag true, then use compWeight1 else compWeight2)
+	--- ------------------------------------------------------------------------------------------
+	op updateWeights : Agent EdgeSet AgentSet Bool -> EdgeSet .
+	--- with flag = true
+	eq updateWeights(Ag, ([id1 <-> id2, w], EdSet), AgSet, true) = if inEdge(Ag,[id1 <-> id2, w])
+																					 											 then [id1 <-> id2, compWeight1(Ag, findAgent(getPartner(Ag,[id1 <-> id2, w]), AgSet))], updateWeights(Ag, EdSet, AgSet, true)
+																					 											 else [id1 <-> id2, w], updateWeights(Ag, EdSet, AgSet, true)
+																					 											 fi .
+	eq updateWeights(Ag, (empty).EdgeSet, AgSet, true) = (empty).EdgeSet .
+
+	--- with flag = false
+	eq updateWeights(Ag, ([id1 <-> id2, w], EdSet), AgSet, false) = if inEdge(Ag,[id1 <-> id2, w])
+																					 											 then [id1 <-> id2, compWeight2(Ag, findAgent(getPartner(Ag,[id1 <-> id2, w]), AgSet))], updateWeights(Ag, EdSet, AgSet, false)
+																					 											 else [id1 <-> id2, w], updateWeights(Ag, EdSet, AgSet, false)
+																					 											 fi .
+	eq updateWeights(Ag, (empty).EdgeSet, AgSet, false) = (empty).EdgeSet .
+	--- ------------------------------------------------------------------------------------------
+
+	--- compute the sum of the nth delta value: SUM(w_ijt * (s_jkt - s_ikt))
+	--- n must be a value between 0 and max number of states - 1
+	--- the agent set is the set of neighbours
+	--- the edge set is the set of edges that contain the id of the input agent
+	op compDeltaSum : Agent AgentSet EdgeSet Nat -> Float .
+
+	eq compDeltaSum(ag(id1, St1), (ag(id2, St2) ,AgSet), EdSet, n) = (findEdgeWeight(id1, id2, EdSet) * (nthElem(St2, n) + (- nthElem(St1, n)) )) 
+																																	 + compDeltaSum(ag(id1, St1), AgSet, EdSet, n) .
+  eq compDeltaSum(ag(id1, St1), (empty).AgentSet, EdSet, n) = 0.0 .
+
+  --- compute the nth delta value: (1/2N) * SUM(w_ijt * (s_jkt - s_ikt))
+  --- n must be a value between 0 and max number of states - 1
+	--- the agent set is the set of neighbours
+	--- the edge set is the set of edges that contain the id of the input agent
+	op compDeltaValue : Agent AgentSet EdgeSet Nat -> Float .
+	eq compDeltaValue(Ag, AgSet, EdSet, n) = compDeltaSum(Ag, AgSet, EdSet, n) / (2.0 * float(| AgSet |)) .
+
+	--- update all the states of a given agent
+	--- IMPORTANT NOTE: originally implemented because I thought all states were supposed to be updated
+	--- But the paper states that only one randomly chosen state is going to be updated
+	--- Nevertheless, this equation works and can be used for other variations of the original model
+	--- ------------------------------------------------------------------------------------------
+	op updateStates : Agent AgentSet EdgeSet -> Agent .
+	op updateStates2 : Agent AgentSet EdgeSet Nat -> States .
+	op updateStates3 : Agent AgentSet EdgeSet Nat Float -> States . 
+
+	--- first it recieves the complete agentset and edge set then it reduces using getNeighbours and getEdgeSet
+	--- Also gets the maximum number of states or the max position in the states list
+	eq updateStates(ag(id1, St1), AgSet, EdSet) = ag(id1, updateStates2(ag(id1, St1), 
+																																			getNeighbours(ag(id1, St1), EdSet, AgSet),
+																																			getEdgeSet(ag(id1, St1), EdSet),
+																																			0)) . 
+	--- get the current value of the nth state
+	eq updateStates2(ag(id1, St1), AgSet, EdSet, n) = if n == size(St1)
+																										then nil
+																										else updateStates3(ag(id1, St1), AgSet, EdSet, n, nthElem(St1, n)) 
+																										fi .
+	--- compute the value of the nth state
+	eq updateStates3(Ag, AgSet, EdSet, n, sik) = if sik > 0.0
+																							 then (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + (- sik))) updateStates2(Ag, AgSet, EdSet, n + 1)
+																							 else (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + sik)) updateStates2(Ag, AgSet, EdSet, n + 1)
+																							 fi .
+  --- ------------------------------------------------------------------------------------------
+
+  --- Replace the nth element of a state list
+  op replaceState : States Nat Float -> States .
+  eq replaceState((sik St1), 0, f) = f St1 .
+  eq replaceState((sik St1), s(n), f) = sik replaceState(St1, n, f) . 
+
+  --- update a randomly picked state from the agent
+	--- ------------------------------------------------------------------------------------------
+	op updateOneState : Agent AgentSet EdgeSet -> Agent .
+	op updateOneState2 : Agent AgentSet EdgeSet Nat -> States .
+	op updateOneState3 : Agent AgentSet EdgeSet Nat Float -> Float .
+
+	--- first it recieves the complete agentset and edge set then it reduces using getNeighbours and getEdgeSet
+	--- Also randomly picks a number in range [0, size(St1) -1], to randomly update that state
+	eq updateOneState(ag(id1, St1), AgSet, EdSet) = ag(id1, updateOneState2(ag(id1, St1), 
+																																			getNeighbours(ag(id1, St1), EdSet, AgSet),
+																																			getEdgeSet(ag(id1, St1), EdSet),
+																																			genRandom(0, size(St1) - 1)) ) .
+
+	--- get the current value of the nth state
+	eq updateOneState2(ag(id1, St1), AgSet, EdSet, n) = replaceState(St1, n, updateOneState3(ag(id1, St1), AgSet, EdSet, n, nthElem(St1, n))) .
+
+
+	--- calculates the new value of the chosen state
+	eq updateOneState3(Ag, AgSet, EdSet, n, sik) = if sik > 0.0
+																							   then (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + (- sik)))
+																							   else (sik + compDeltaValue(Ag, AgSet, EdSet, n) * (1.0 + sik))
+																							   fi .
+	--- ------------------------------------------------------------------------------------------
+
+  --- for random selection of agent in the agent set
+  --- select the nth agent of agent set
+	op selectElement : AgentSet Nat -> Agent .
+	eq selectElement((Ag,AgSet), 0) = Ag .
+	eq selectElement((Ag,AgSet), s(n)) = selectElement(AgSet, n) .
+
+	--- Randomly select an agent from a Network
+	op randomPick : AgentSet -> Agent .
+	eq randomPick(AgSet) = selectElement(AgSet, genRandom(0,| AgSet | - 1)) .
+
+
+	--- Equations for the polarization measure-----------------------------------------------------------
+	--- The following equations, take advantage of the fact that dij = dji for all ij.
+	--- therefore dij + dji = 2dij = 2dji and (dij -dt)^2 + (dji -dt)^2 = 2(dij -dt)^2 = 2(dji -dt)^2
+
+	--- remove the first element of an AgentSet
+	op removeHead : AgentSet -> AgentSet .
+	eq removeHead((Ag,AgSet)) = AgSet .
+	eq removeHead((empty).AgentSet) = (empty).AgentSet . 
+
+	--- calculate the average opinion distance of a AgentSet
+	op averageOpinionDistance : AgentSet -> Float .
+	op averageOpinionDistance2 : AgentSet AgentSet -> Float .
+
+	--- number of pairs ij where i =/= j is C_2(N) * 2 where N is size of agentSet
+	--- Therefore C_2(N) = (N!)/(2!*(N-2)!) * 2 = (N*(N-1))
+	eq averageOpinionDistance(AgSet) =  averageOpinionDistance2(AgSet, removeHead(AgSet)) / float(| AgSet | * (| AgSet | - 1)) .
+	
+	eq averageOpinionDistance2((ag(id1, St1),AgSet), (ag(id2, St2),AgSet')) = 2.0 * (compStDisSum(St1,St2) / float(size(St1))) + 
+	                                                                          averageOpinionDistance2((ag(id1, St1),AgSet), AgSet') . 
+	eq averageOpinionDistance2((Ag,AgSet), (empty).AgentSet) = averageOpinionDistance2(AgSet, removeHead(AgSet)) .
+	eq averageOpinionDistance2((empty).AgentSet, AgSet) = 0.0 .
+
+
+	--- calculate the polarization measure
+	op Polarization : Graph -> Float .
+	op polarization : AgentSet -> Float .
+	op polarization2 : AgentSet AgentSet Float -> Float .
+
+	eq Polarization(G({AgSet}, {EdSet})) = polarization(AgSet) .
+
+	eq polarization(AgSet) = polarization2(AgSet, removeHead(AgSet), averageOpinionDistance(AgSet)) / float(| AgSet | * (| AgSet | - 1)) .
+	eq polarization2((ag(id1, St1),AgSet), (ag(id2, St2),AgSet'), dt) = 2.0 * (((compStDisSum(St1,St2) / float(size(St1))) + (- dt)) ^ 2.0) +
+																																			polarization2((ag(id1, St1),AgSet), AgSet', dt) . 
+	eq polarization2((Ag,AgSet), (empty).AgentSet, dt) = polarization2(AgSet, removeHead(AgSet), dt) .
+	eq polarization2((empty).AgentSet, AgSet, dt) = 0.0 .
+  --- ------------------------------------------------------------------------------------------
+
+
+	--- equation that takes two agents, and creates and edge between them with weight in [-1,1]
+	op createEdge1 : Agent Agent EdgeSet -> EdgeSet .
+	eq createEdge1(ag(id1, St1), ag(id2, St2), EdSet) =  [id1 <-> id2, compWeight1(ag(id1, St1),ag(id2, St2))], EdSet .
+
+	--- equation that takes two agents, and creates and edge between them with weight in [0,1]
+	op createEdge2 : Agent Agent EdgeSet -> EdgeSet .
+	eq createEdge2(ag(id1, St1), ag(id2, St2), EdSet) =  [id1 <-> id2, compWeight2(ag(id1, St1),ag(id2, St2))], EdSet .
+
+
+--- TESTING
+op exAg : -> Agent .
+--- op exEdge : -> Edge .
+--- op exAgSet : -> AgentSet .
+op exEdSet : -> EdgeSet .
+eq exAg = ag(1,(0.5 0.5)) .
+--- eq exEdge = [1 <-> 2, 1.0] .
+--- eq exAgSet = ag(1,(1.0 1.0)), ag(2,(0.5 0.5)), ag(3,(0.5 -0.7)), ag(4,(1.0 1.0)) .
+eq exEdSet = [2 <-> 3, 4.0], [2 <-> 4, 5.0], [2 <-> 5, -15.0] .
+endm 
+
+
+mod PROBLISTELEM is
+	pr GRAPH .
+	--- Used to define the elements of the probability vector
+	sort ProbListElem .
+	--- Used as a wrapper
+	sort ElemSort .
+
+	--- wrapper operator
+	op el : Agent -> ElemSort [ctor] .
+	op el : Edge -> ElemSort [ctor] . 
+
+	--- used for choosing probabilistically an element (agent or edge)
+	op {_|->_} : ElemSort Float -> ProbListElem [ctor] .
+
+	--- Equations
+	vars Ag : Agent .
+	vars Ed : Edge .
+
+	---get element inside the wrapper
+	op getElemAgent : ElemSort -> Agent .
+	eq getElemAgent(el(Ag)) = Ag .
+
+	op getElemEdge : ElemSort -> Edge .
+	eq getElemEdge(el(Ed)) = Ed .
+
+endm 
+
+--- Definition of view, to be able to construct the probability vector
+view ProbListElem from TRIV to PROBLISTELEM is
+  sort Elt to ProbListElem .
+endv
+
+
+mod PROBLIST is
+	--- vector of ProbListEleme
+	--- IMPORTANT NOTE:
+	--- under this definition, a list of different elements, e.g. a list with ProbListElem with agents and
+	--- ProbListElem with edges at the same time is possible. It is up to the programmer to ensure that the lists 
+	--- always have only one type of element. It is also possible to add new sorts as ProbListElem, to 
+	--- probabilistically choose one of them.
+	pr LIST{ProbListElem} * (sort List{ProbListElem} to ProbList, sort NeList{ProbListElem} to NeProbList) .
+	pr PROBLISTELEM .
+
+	--- Equations
+	vars Ag1 Ag2 : Agent .
+	vars AgSet : AgentSet .
+	vars NeAgSet : NeAgentSet .
+	vars EdSet : EdgeSet .
+	vars NeEdSet : NeEdgeSet .
+	vars edg : Edge .
+	vars id1 id2 : Nat .
+	vars St1 St2 : States .
+	vars E : ElemSort .
+	vars s1 s2 f1 f2 w : Float .
+	vars PL : ProbList .
+	vars b : Bool .
+
+	--- accumulate the weights of the similarity vector
+	op accumulate : ProbList -> ProbList .
+  op accumulate2 : ProbList Float -> ProbList .
+  eq accumulate(PL) = accumulate2(PL, 0.0) .
+  eq accumulate2({E |-> f1} PL, f2) = {E |-> (f1 + f2)} accumulate2(PL, (f1 + f2)) .
+  eq accumulate2(nil, f2) = nil .
+
+  --- Maximum accumulated value
+  op maxValue : ProbList -> Float .
+  eq maxValue( PL {E |-> f1} ) = f1 .
+
+  --- probabiliscally get one element of accumulated list using a random number
+  op filter : ProbList Float -> ElemSort .
+  eq filter({E |-> f1} PL, f2) = if f2 <= f1 
+  															 then E
+       													 else filter(PL, f2) 
+       													 fi .
+
+  --- probabilistically choose one of the elements in the ProbList
+  op probChoose : ProbList -> ElemSort .
+  eq probChoose(PL) = filter(accumulate(PL), genRandom(maxValue(PL))) .
+
+  --- given an agent, creates a probability list with all the other agents were the probability is the average state distance
+  --- Probability = 2 - (|s_i1 - s_j1| + ... + |s_iK - s_jK|)/K 
+  --- the idea is to form a similarity vector, where the agents with the closest opinion distance have the highest probability
+  --- The list is only formed with the Agents that are disconnected to the input agent
+  --- ------------------------------------------------------------------------------------------------------------------------
+  --- compute the average distance of two agents
+  op compAverageDist : Agent Agent -> Float .
+  op compAverageDist2 : States States -> Float .
+
+  eq compAverageDist(ag(id1, St1), ag(id2, St2)) = compAverageDist2(St1, St2) / float(size(St1)) .
+  eq compAverageDist2((s1 St1), (s2 St2)) = abs(s1 + (- s2)) + compAverageDist2(St1,St2) .
+  eq compAverageDist2(nil, nil) = 0.0 .
+
+
+  --- compute the similarity vector
+  --- The list is only formed with the Agents that are disconnected to the input agent
+  --- Assumes that the input A
+  op compSimVector : Agent AgentSet -> ProbList .
+
+
+  eq compSimVector(Ag1, (Ag2, AgSet)) = if getID(Ag1) == getID(Ag2) 
+  																			then compSimVector(Ag1, AgSet)
+  																			else {el(Ag2) |-> (2.0 + (- compAverageDist(Ag1, Ag2)) )} compSimVector(Ag1, AgSet)
+  																			fi .
+  eq compSimVector(Ag1, (empty).AgentSet) = nil .
+  --- ------------------------------------------------------------------------------------------------------------------------
+
+
+  --- equation that takes an agent, the agentSet and the edgeSet, and probabilistically chooses a similar agent that
+	--- is not connected with the input agent, to create a new edge in the edge set.
+	--- the bool value is for assigning the value of the weight (false = [0,1], true = [-1,1])
+	--- the steps are the following: 
+	--- ------------------------------------------------------------------------------------------------------------------------
+	op addNewEdge : Agent AgentSet EdgeSet Bool -> EdgeSet .
+	op addNewEdge2 : Agent AgentSet EdgeSet Bool -> EdgeSet .
+	op addNewEdge3 : Agent Agent EdgeSet Bool -> EdgeSet .
+
+  --- 1) verify that the set (AgSet \ neighbours) \ Ag1 =/= {}
+	eq addNewEdge(Ag1, AgSet, EdSet, b) = addNewEdge2(Ag1, ((AgSet \ getNeighbours(Ag1, EdSet, AgSet)) \ Ag1), EdSet, b).
+	--- if empty, dont change the edge set
+	eq addNewEdge2(Ag1, (empty).AgentSet, EdSet, b) = EdSet .
+	--- if not empty, probabilistically choose one of the possible agents
+	eq addNewEdge2(Ag1, NeAgSet, EdSet, b) = addNewEdge3(Ag1, getElemAgent(probChoose(compSimVector(Ag1, NeAgSet))), EdSet, b) .
+	--- 2) Using the chosen agent, create the edge according to the boolean value
+	--- if true w in [-1,1]
+	eq addNewEdge3(Ag1, Ag2, EdSet, true) = createEdge1(Ag1, Ag2, EdSet) .
+	--- if false w in [0,1]
+	eq addNewEdge3(Ag1, Ag2, EdSet, false) = createEdge2(Ag1, Ag2, EdSet) .
+	--- ------------------------------------------------------------------------------------------------------------------------
+
+	--- Given a set of edges, computes the probability list using |w - 1| / 2 as the assigned probability
+	--- ------------------------------------------------------------------------------------------------------------------------
+	op compEdgeProbList : EdgeSet -> ProbList .
+
+	eq compEdgeProbList(([id1 <-> id2, w], EdSet)) = {el([id1 <-> id2, w]) |-> (abs(w + (-1.0)) / 2.0)} compEdgeProbList(EdSet) .
+	eq compEdgeProbList( (empty).EdgeSet ) = nil .
+	--- ------------------------------------------------------------------------------------------------------------------------
+
+	--- equation takes an agent and the edgeSet, and probabilistically chooses one of the adjacent edges to delete it
+	--- the probability is given by the formula |w - 1| / 2, i.e. values close to -1 have a higher probability
+	--- and closer to 1 have less probability
+	--- ------------------------------------------------------------------------------------------------------------------------
+	op deleteEdge : Agent EdgeSet -> EdgeSet .
+	op deleteEdge2 : Agent EdgeSet EdgeSet -> EdgeSet .
+
+	--- get the list of adjacent edges
+	eq deleteEdge(Ag1, EdSet) = deleteEdge2(Ag1, EdSet, getEdgeSet(Ag1, EdSet)) .
+	--- if no adjacent edges, do nothing
+	eq deleteEdge2(Ag1, EdSet, (empty).EdgeSet) = EdSet .
+	--- if there are probabilistically chose one of them and delete it from the edge set
+	eq deleteEdge2(Ag1, EdSet, NeEdSet) = EdSet \ getElemEdge(probChoose(compEdgeProbList(NeEdSet))) .
+	--- ------------------------------------------------------------------------------------------------------------------------
+
+
+--- TESTING
+--- op exProbListElem1 : -> ProbListElem .
+--- op exProbListElem2 : -> ProbListElem .
+--- op exProbList : -> ProbList .
+--- eq exProbListElem1 = {el(exAg) |-> 3.0} .
+--- eq exProbListElem2 = {el(exEdge) |-> 2.0} .
+--- eq exProbList = exProbListElem2 exProbListElem2 exProbListElem2 .
+
+endm
+
+
+mod PRELUDE is
+	pr PROBLIST .
+endm
+
+
+--- Testing
+--- rew deleteNegativeEdges(exAg,exEdSet) .
+--- red compAverageDist(ag(2,(1.0 -1.0)),ag(1,(-1.0 1.0))) .
+--- red compSimVector(exAg,exAgSet) .
+--- red createEdge1(ag(3,(-0.5 -0.9)), ag(4,(0.0 0.0)), exEdSet) .
+--- red createEdge2(ag(3,(-0.5 -0.9)), ag(4,(0.0 0.0)), exEdSet) .
+--- red (exAgSet \ getNeighbours(exAg, exEdSet, exAgSet) \ exAg).
+--- rew addNewEdge(exAg, exAgSet, exEdSet, true) .
+--- rew deleteEdge(exAg, exEdSet) .
